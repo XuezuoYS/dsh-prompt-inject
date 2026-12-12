@@ -1,6 +1,6 @@
 {
   "name": "@xuezuoys/dsh-prompt-inject",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "此插件提供图形界面下分组、分模型的 System 和上下文提示词接入，分组设计可有效快捷地同时将多个不同效果的提示词组合分配给不同的模型。",
   "private": false,
   "publishConfig": {
