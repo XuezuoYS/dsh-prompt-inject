@@ -11,7 +11,8 @@
 //
 // 运行方式：见 tests/README.md（需要一份带 node_modules 的实验目录）。
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { createSession, mountSessionStore } from './official-session.mjs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { repairDerivedCache } from '../lib/sessionInjector.js'
 
@@ -30,11 +31,11 @@ const textOf = (message) =>
 const userMsg = (text, kind = 'user') => createUserMessage({ content: [{ type: 'text', text }], source: { kind } })
 
 const root = new Context()
-await root.plugin(SessionStore)
+await mountSessionStore(root)
 
 /** 造一个「第 1 轮已注入、并被读过历史」的会话。 */
-function sessionWithInjectedTurn(id) {
-  const session = root.sessions.create(id, { meta: { cwd: process.cwd() } })
+async function sessionWithInjectedTurn(id) {
+  const session = await createSession(root, id)
   const prefix = session.append('user/message', userMsg('{前置词}', 'prompt-inject'), { surfaceOp: 'append' })
   const original = session.append('user/message', userMsg('第一条用户输入'), { surfaceOp: 'append' })
   const suffix = session.append('user/message', userMsg('{后置词}', 'prompt-inject'), { surfaceOp: 'append' })
@@ -50,7 +51,7 @@ function restore(session, prefix, original, suffix) {
 }
 
 // ---------- 第 1 轮：注入后读一次历史（loop 组请求那一步） ----------
-const a = sessionWithInjectedTurn('prompt-inject-a')
+const a = await sessionWithInjectedTurn('prompt-inject-a')
 const firstRead = a.session.deriveMessages().map(textOf)
 check('第 1 轮：模型看到三条连排 user 消息', firstRead.length === 3 && firstRead[2] === '{后置词}', JSON.stringify(firstRead))
 
@@ -68,7 +69,7 @@ const afterRepair = a.session.deriveMessages().map(textOf)
 check('路径 A：安全网之后历史正确且完整', afterRepair.length === 1 && afterRepair[0] === '第一条用户输入', JSON.stringify(afterRepair))
 
 // ---------- 路径 B：替换之后已经有人读过历史 ----------
-const b = sessionWithInjectedTurn('prompt-inject-b')
+const b = await sessionWithInjectedTurn('prompt-inject-b')
 b.session.deriveMessages()
 restore(b.session, b.prefix, b.original, b.suffix)
 const healthyRead = b.session.deriveMessages().map(textOf)

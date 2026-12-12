@@ -8,7 +8,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { createSession, mountSessionStore } from './official-session.mjs'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { emptyPositions } from '../lib/groupConfig.js'
 
@@ -88,8 +89,8 @@ apply(ctx)
 
 // ---------- 真实会话 ----------
 const root = new Context()
-await root.plugin(SessionStore)
-const session = root.sessions.create('inject-flow', { meta: { cwd: process.cwd() } })
+await mountSessionStore(root)
+const session = await createSession(root, 'inject-flow')
 const agent = {
   session,
   options: { provider: 'deepseek-account', model: 'deepseek-flash' },
@@ -314,7 +315,7 @@ check('历史里存的是渲染后的成品，没有 {{}}', session.deriveMessag
 // 这段保留给 `restoreLeftovers` 这套归档判据，将来若要把「自动清除」重新做成选项，它得是对的。
 {
   const { restoreLeftovers } = await import('../lib/sessionInjector.js')
-  const leak = root.sessions.create('leak-regression', { meta: { cwd: process.cwd() } })
+  const leak = await createSession(root, 'leak-regression')
   const original = createUserMessage({ content: [{ type: 'text', text: '原文' }], source: { kind: 'user', rpcId: 'rpc-x' } })
   const suffix = createUserMessage({ content: [{ type: 'text', text: '【后置词】' }], source: { kind: 'prompt-inject', turn: 1 } })
   // 先原文、后注入；中间塞几条非 user/message 节点，把「摘要下标」和「surface 下标」拉开。

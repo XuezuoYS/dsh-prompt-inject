@@ -38,8 +38,33 @@ const group = (id, name, positions = {}) => ({
 const PERSONA_PREFIX = 'You are a coding agent powered by the {{model}} model.'
 const PERSONA_SUFFIX = 'Your working directory is {{cwd}}.'
 
-const root = new Context()
-await root.plugin(SystemPrompt, {
+/**
+ * 造一个挂好 SystemPrompt 的根。
+ *
+ * dsh 0.3.0 起 SystemPrompt 把「系统指令按来源增量更新」的准入状态注册到 `sessionProjections`，
+ * 没有 provider 时服务不会激活（`root.systemPrompt` 直接是 undefined）。0.2.x 没有这两个包，
+ * 静态 import 会让整份脚本起不来，所以按需动态引入、失败就跳过。
+ *
+ * @param {object} options - SystemPrompt 的构造选项。
+ * @returns {Promise<object>} 挂好的根。
+ */
+async function mountSystemPrompt(options) {
+  const root = new Context()
+  try {
+    const [{ default: PersistedSessionDataService }, { default: SessionProjectionRegistry }] = await Promise.all([
+      import('@deepseek-ai/dsh-session-data-persisted'),
+      import('@deepseek-ai/dsh-session-projection'),
+    ])
+    await root.plugin(PersistedSessionDataService)
+    await root.plugin(SessionProjectionRegistry)
+  } catch {
+    // 0.2.x：SystemPrompt 不依赖这两个服务。
+  }
+  await root.plugin(SystemPrompt, options)
+  return root
+}
+
+const root = await mountSystemPrompt({
   personaPrefix: PERSONA_PREFIX,
   personaSuffix: PERSONA_SUFFIX,
   includeHarnessIdentity: true,
@@ -88,8 +113,7 @@ check('没有 agent 时插件渲染的段把没有值的字段原样留着', bar
 check('没有 agent 时官方段原样返回', bare.sections.find((section) => section.name === 'deployment:persona-suffix')?.text === PERSONA_SUFFIX)
 
 // ---------- 全都不配（零组）：system 与装插件前逐字一致 ----------
-const plain = new Context()
-await plain.plugin(SystemPrompt, { personaPrefix: PERSONA_PREFIX, personaSuffix: PERSONA_SUFFIX })
+const plain = await mountSystemPrompt({ personaPrefix: PERSONA_PREFIX, personaSuffix: PERSONA_SUFFIX })
 plain.systemPrompt.variable('model', (context) => context.agent?.options.model)
 plain.systemPrompt.variable('cwd', (context) => context.agent?.session.header.cwd)
 registerSystemSections(plain, async () => ({ revision: 1, groups: [] }), () => {})
@@ -100,8 +124,7 @@ check('零组时，官方头尾逐字保留', untouched.includes(PERSONA_PREFIX.
 // ---------- 0.2.1 的真实形状：官方 persona 尾默认空串、只注册 provider / model ----------
 // 尾段仍由 SystemPrompt 构造函数注册（只是文本为 ''），所以插件配了 `system.personaTail`
 // 必须还能把它改写成非空；不配则整段被官方 renderPrompt 丢掉，历史行为不变。
-const nextShape = new Context()
-await nextShape.plugin(SystemPrompt, { personaPrefix: PERSONA_PREFIX, personaSuffix: '' })
+const nextShape = await mountSystemPrompt({ personaPrefix: PERSONA_PREFIX, personaSuffix: '' })
 nextShape.systemPrompt.variable('provider', (context) => context.agent?.options.provider)
 nextShape.systemPrompt.variable('model', (context) => context.agent?.options.model)
 const tailGroups = [group('g1', '组 1', { 'system.personaTail': { enabled: true, text: '尾巴：{{model}} @ {{cwd}}' } })]
@@ -114,8 +137,7 @@ check('0.2.1 形状：没有官方 cwd 变量时，插件从 agent 上取值渲�
 check('0.2.1 形状：改写出来的段仍标 interpolate=false', nextAssembly.sections.find((section) => section.name === 'deployment:persona-suffix')?.interpolate === false)
 
 // ---------- 两个组同一个位置：按组顺序拼接、空行连接 ----------
-const twoGroupRoot = new Context()
-await twoGroupRoot.plugin(SystemPrompt, { personaPrefix: PERSONA_PREFIX, personaSuffix: PERSONA_SUFFIX })
+const twoGroupRoot = await mountSystemPrompt({ personaPrefix: PERSONA_PREFIX, personaSuffix: PERSONA_SUFFIX })
 twoGroupRoot.systemPrompt.variable('model', (context) => context.agent?.options.model)
 const twoGroups = [
   group('g1', '组 1', { 'system.beforeTools': { enabled: true, text: '第一组 {{model}}' } }),

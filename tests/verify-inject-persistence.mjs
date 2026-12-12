@@ -20,7 +20,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { createSession, mountSessionStore } from './official-session.mjs'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { emptyPositions } from '../lib/groupConfig.js'
 
@@ -90,8 +90,8 @@ const ctx = {
 apply(ctx)
 
 const root = new Context()
-await root.plugin(SessionStore)
-const session = root.sessions.create('no-leak', { meta: { cwd: process.cwd() } })
+await mountSessionStore(root)
+const session = await createSession(root, 'no-leak')
 const agent = { session, options: { provider: 'deepseek-account', model: 'deepseek-flash' } }
 projectionState.pending = { provider: 'deepseek-account', model: 'deepseek-flash' }
 
@@ -211,7 +211,7 @@ check(
 // 就会被 try/catch 吞成一条 warn，每轮刷一次。这一节就是钉住「别写 surface」。
 // 替身会话：先落一条用户原文，再落一条注入，最后把那一条注入换成老版本留下的空占位
 // （合法 replace，节点数不变）——这就是 `dropInjections` 当年写出来的形状。
-const legacy = root.sessions.create('legacy-placeholder', { meta: { cwd: process.cwd() } })
+const legacy = await createSession(root, 'legacy-placeholder')
 legacy.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'OLD-USER' }], source: { kind: 'user', rpcId: 'rpc-old' } }), { surfaceOp: 'append' })
 const legacyInjection = legacy.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'OLD-PREFIX' }], source: { kind: 'prompt-inject' } }), { surfaceOp: 'append' })
 const legacyTombstone = legacy.append(

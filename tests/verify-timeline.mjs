@@ -9,7 +9,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { createSession, mountSessionStore } from './official-session.mjs'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { emptyPositions } from '../lib/groupConfig.js'
 
@@ -74,8 +75,8 @@ const ctx = {
 apply(ctx)
 
 const root = new Context()
-await root.plugin(SessionStore)
-const session = root.sessions.create('timeline', { meta: { cwd: process.cwd() } })
+await mountSessionStore(root)
+const session = await createSession(root, 'timeline')
 const agent = { session, options: { provider: 'deepseek-account', model: 'deepseek-flash' } }
 projectionState.pending = { provider: 'deepseek-account', model: 'deepseek-flash' }
 

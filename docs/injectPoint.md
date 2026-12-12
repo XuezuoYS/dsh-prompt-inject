@@ -118,6 +118,22 @@ R3 的 △ 是路线 B 的已知代价：聊天记录里每轮多两张 `prompt-
   所以「清理 / 抹掉占位节点」这类想法直接放弃（曾经用不存在的 `op: 'remove'` 写了一遍，
   被真 `SessionStore` 当场拒绝、又被 try/catch 吞成每轮一条 warn，2026-11-05 已下线）。
 
+### 0.3.0 复核（2026-12-12，真 0.3.0-rc.1 包上跑过）
+
+用 npm 上的 `@deepseek-ai/*@0.3.0-rc.1` 把第二组验收脚本整个跑了一遍，结论：
+
+- **注入机制没被推翻**：`systemPrompt.section()` 与 `system-prompt/assemble`（`(assembly, context, next)`）
+  签名不变，官方文档写明 `assembly` 是可改的、返回的段文本决定更新 —— persona 头尾改写照旧成立。
+- **投影读法变了**：注册表公开面只剩 `getProjections(subject, keys?)`（快照 `values`），
+  两参 `stateOf(session, key)` 下线；同时「待生效」字段由 `pending` 改名为 `next`。
+  插件先读快照、再退回 `stateOf`，两个字段名都认（见 `lib/modelRoute.js`）。
+- `@deepseek-ai/dsh-session` 变成纯库，`SessionStore` 搬到 `dsh-session-store`；
+  建会话改成 data → `sessions.prepare` → enter。插件只用 `agent/pre-step` 与 `session.surface`，不受影响。
+- 客户端 `dsh-client-ui-primitives` 变成 `immediately` 动态插件包，根路径 `require` 仍与 `/client` 同一份；
+  `dsh.client.inject` 里已显式列出它。
+
+跑法见 [tests/README.md](../tests/README.md) 的「用 npm 上的官方包」一节。
+
 ### 官方源码索引（改注入机制时按图索骥）
 
 | 包 | 关键内容 |
@@ -128,7 +144,8 @@ R3 的 △ 是路线 B 的已知代价：聊天记录里每轮多两张 `prompt-
 | `dsh-persona` | 官方 persona 行插件：prefix / suffix / complete |
 | `dsh-llm` | `LlmRuntime.stream()`（`llm/stream`）、loop 请求标记（模块私有 WeakSet） |
 | `dsh-llm-deepseek` | `serialize()`：连续 user 消息合并成一条、空 user 跳过、请求字段扩展注册表 |
-| `dsh-session` | surface 折叠、`deriveMessages()`、`isAppendSurfaceEvent`、append 重入保护、system 第 0 节点保护 |
+| `dsh-session` | surface 折叠、`deriveMessages()`、`isAppendSurfaceEvent`、append 重入保护、system 第 0 节点保护（0.3.0 起类型与工具在这里，`ctx.sessions` 的插件在 `dsh-session-store`） |
+| `dsh-session-store` | 0.3.0 起提供 `ctx.sessions`：`prepare` / `enter` / `announce` / `flush`，会话数据由 `ctx.sessionData` 生成 |
 | `dsh-client-ui-chat` | 按 `source.kind` 分流渲染消息 |
 | `dsh-client-connection` | `/api` 路由：先 `admit()` 再分发，只支持 GET / HEAD / POST |
 | `dsh-tool-cordis` | 官方 API 目录（查事件签名先看它） |

@@ -44,6 +44,27 @@ check('投影单元里没有这个键 → null', modelKeyOfSession({ get: () => 
 check('stateOf 抛错 → 吞掉给 null', modelKeyOfSession({ get: () => ({ stateOf: () => { throw new Error('no key') } }) }, session) === null)
 check('拿不到 ctx.get → null', modelKeyOfSession(undefined, session) === null && modelKeyOfSession({}, session) === null)
 
+// ---------- 2b. dsh 0.3.0 的读法：getProjections(session, [key]) 的快照 values ----------
+/** 造一个只认 0.3.0 快照读法的 ctx；`values` 就是快照里的那份。 */
+const ctxWithSnapshot = (values) => ({
+  get: (name) => (name === 'sessionProjections' ? { getProjections: () => ({ values, meta: {} }) } : undefined),
+})
+check('0.3.0 快照：values 里带 modelSelection 时以它为准', modelKeyOfSession(ctxWithSnapshot({ modelSelection: { pending: { provider: 'deepseek-account', model: 'deepseek-reasoner' } } }), session) === REASONER)
+check('0.3.0 快照：values 是空的 → null', modelKeyOfSession(ctxWithSnapshot({}), session) === null)
+check('0.3.0 快照：连 values 都没有 → null', modelKeyOfSession({ get: () => ({ getProjections: () => ({}) }) }, session) === null)
+check('0.3.0 快照抛错 → 退回 0.2.x 的 stateOf', modelKeyOfSession({ get: () => ({ getProjections: () => { throw new Error('no unit') }, stateOf: () => ({ pending: { provider: 'deepseek-account', model: 'deepseek-reasoner' } }) }) }, session) === REASONER)
+check('两种读法都在时以 0.3.0 的快照为准', modelKeyOfSession({ get: () => ({ getProjections: () => ({ values: { modelSelection: { pending: { provider: 'deepseek-account', model: 'deepseek-reasoner' } } } }), stateOf: () => ({ pending: { provider: 'deepseek-account', model: 'deepseek-flash' } }) }) }, session) === REASONER)
+check('客户端视图直接给 provider/model 也认', modelKeyOfSelection({ provider: 'deepseek-account', model: 'deepseek-reasoner' }) === REASONER)
+check('0.3.0 快照里的直接路由同样压过 requestContext', modelKeyOfAgent(ctxWithSnapshot({ modelSelection: { provider: 'deepseek-account', model: 'deepseek-reasoner' } }), agent) === REASONER)
+check('0.3.0 快照里什么都没有 → 退回 requestContext 的旧模型', modelKeyOfAgent(ctxWithSnapshot({}), agent) === FLASH)
+
+// ---------- 2c. 0.3.0 把 pending 改名成 next：字段必须照样认 ----------
+// 官方 wire 形状（dsh-api-session-controller 的 modelSelection 投影）：{ next, lastUsed }。
+check('0.3.0 的 next 等价于 0.2.x 的 pending', modelKeyOfSelection({ next: { provider: 'deepseek-account', model: 'deepseek-reasoner' }, lastUsed: { provider: 'deepseek-account', model: 'deepseek-flash' } }) === REASONER)
+check('next 为 null（沿用 Agent 初始选项）时用 lastUsed', modelKeyOfSelection({ next: null, lastUsed: { provider: 'deepseek-account', model: 'deepseek-flash' } }) === FLASH)
+check('两种字段名都在时 pending 仍然优先（老版本不会被新字段带偏）', modelKeyOfSelection({ pending: { provider: 'deepseek-account', model: 'deepseek-flash' }, next: { provider: 'deepseek-account', model: 'deepseek-reasoner' }, lastUsed: null }) === FLASH)
+check('0.3.0 快照 + next：换模型后第一次请求就命中新模型', modelKeyOfAgent(ctxWithSnapshot({ modelSelection: { next: { provider: 'deepseek-account', model: 'deepseek-reasoner' }, lastUsed: { provider: 'deepseek-account', model: 'deepseek-flash' } } }), agent) === REASONER)
+
 // ---------- 3. 核心回归：pending 必须压过「已提交请求」 ----------
 const switched = ctxWithProjection({ pending: { provider: 'deepseek-account', model: 'deepseek-reasoner' }, lastUsed: { provider: 'deepseek-account', model: 'deepseek-flash' } })
 check('切换后：算的是新模型，不是 requestContext 里的旧模型', modelKeyOfAgent(switched, agent) === REASONER, String(modelKeyOfAgent(switched, agent)))

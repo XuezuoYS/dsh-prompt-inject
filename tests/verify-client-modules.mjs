@@ -1,8 +1,8 @@
-// 用**官方 0.2.1 的浏览器模块系统**跑一遍插件的 lib/client.js：
+// 用**官方浏览器模块系统**跑一遍插件的 lib/client.js（0.2.x 与 0.3.x 都跑过）：
 //   - 注册形状（`window.__ModuleLoader__.load({ id, factory })`）还能不能被识别；
 //   - factory 里的 require（react / react/jsx-runtime / primitives）是否都落在平台 seed 上；
 //   - package.json 的 `dsh.client` 声明能不能过官方的 parseDshClient；
-//   - `dsh.client.inject` 里不是 boot graph 行的条目会被安静忽略（0.2.1 语义）；
+//   - `dsh.client.inject` 声明的包行会被请求（0.2.x / 0.3.x 的 seed 形状不同，脚本按版本切）；
 //   - 设置页注入面是 hooks.groups + 全部组动作；
 //   - 缺了 seed 时 require 会立刻报 “missed the module table”（负向对照，证明 primitives 只能由 seed 给）。
 //
@@ -25,9 +25,11 @@ const pluginManifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), '
 
 // ---------- 找官方 0.2.1 的 client-modules（没有就跳过，别把探针当红） ----------
 let modulesPath
+let modulesVersion
 try {
   const packageJsonPath = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-client-modules/package.json'))
   modulesPath = join(dirname(packageJsonPath), 'lib', 'client.js')
+  modulesVersion = JSON.parse(readFileSync(packageJsonPath, 'utf8')).version
 } catch {
   modulesPath = undefined
 }
@@ -56,14 +58,31 @@ const bootstrapExports = bootstrapRegistration.factory((specifier) => {
 })
 check('官方 bundle 导出 createClientModuleSystem', typeof bootstrapExports.createClientModuleSystem === 'function')
 
-// ---------- 平台 seed 表（形状同 live 前端 SZ()，只放插件用到的） ----------
+// ---------- 平台 seed 表（dsh 0.3.0 起是「注册项数组」，不再按 specifier 分键） ----------
 const jsx = (type, props) => ({ type, props })
 const primitives = new Proxy({}, { get: (_target, key) => (typeof key === 'string' ? function Stub() {} : undefined) })
-const staticModules = {
-  react: { useRef: (value) => ({ current: value }), useState: (value) => [value, () => {}], useMemo: (factory) => factory(), useEffect: () => {}, Fragment: 'Fragment' },
-  'react/jsx-runtime': { jsx, jsxs: jsx },
-  '@deepseek-ai/dsh-client-ui-primitives': primitives,
-}
+const reactModule = { useRef: (value) => ({ current: value }), useState: (value) => [value, () => {}], useMemo: (factory) => factory(), useEffect: () => {}, Fragment: 'Fragment' }
+const jsxRuntime = { jsx, jsxs: jsx }
+/**
+ * 造一条 seed 注册项（注册项 id 就是浏览器里 require 的 specifier）。
+ * @default exports = undefined
+ * @param {string} id - 模块 id。
+ * @param {object} [exports] - 该模块对外暴露的值。
+ * @returns {{ id: string, factory: () => object | undefined }} 注册项。
+ */
+const seed = (id, exports) => ({ id, factory: () => exports })
+/** 0.3.0 起 seed 是注册项数组；0.2.x 是「specifier → 导出」的字典。 */
+const seedArraySupported = !/^0\.(0|1|2)\./.test(String(modulesVersion ?? '0.3.0'))
+/** primitives 的角色按版本分：0.2.x 是平台 baseline 模块，0.3.0 起是独立的客户端包行。 */
+const PRIMITIVES = '@deepseek-ai/dsh-client-ui-primitives'
+/** baseline seed：react / jsx-runtime 两边都是；primitives 只在 0.2.x 里由平台直接给。 */
+const staticModuleManifests = seedArraySupported
+  ? [seed('react', reactModule), seed('react/jsx-runtime', jsxRuntime)]
+  : [seed('react', reactModule), seed('react/jsx-runtime', jsxRuntime), seed(PRIMITIVES, primitives)]
+/** 把注册项数组按当前版本交给模块系统。 */
+const staticModulesFor = (manifests) =>
+  seedArraySupported ? manifests : Object.fromEntries(manifests.map((registration) => [registration.id, registration.factory()]))
+const staticModules = staticModulesFor(staticModuleManifests)
 
 // ---------- package.json 的 dsh.client 声明 ----------
 const decl = bootstrapExports.parseDshClient(pluginManifest.name, pluginManifest.dsh?.client)
@@ -84,7 +103,12 @@ const boot = {
     entries: [pluginManifest.name],
   }],
 }
-for (const dependency of decl?.inject ?? []) {
+/**
+ * 真正存在的 boot graph 行：0.2.x 里 primitives 不是行（平台 baseline），宿主会安静忽略 inject 里
+ * 这一项；0.3.0 起它自己就是一行。合成 graph 时按同样的规则来，否则会造出「不可能出现」的重复登记。
+ */
+const graphRowIds = (decl?.inject ?? []).filter((dependency) => seedArraySupported || dependency !== PRIMITIVES)
+for (const dependency of graphRowIds) {
   boot.entries.push({ id: dependency, url: `plugins/${dependency}/client.js?rev=1`, rev: '1' })
   boot.batches[0].entries.push(dependency)
 }
@@ -92,8 +116,10 @@ for (const dependency of decl?.inject ?? []) {
 const loadedUrls = []
 /** 一个 combo 脚本：注册注入依赖的假 factory，再执行插件自己的 bundle。 */
 const runCombo = () => {
-  for (const dependency of decl?.inject ?? []) {
-    globalThis.window.__ModuleLoader__.load({ id: dependency, factory: () => ({ apply() {} }) })
+  for (const dependency of graphRowIds) {
+    // primitives 那一行登记的就是它自己的导出；别的行给个空 apply 就够了。
+    const exports = dependency === PRIMITIVES ? primitives : { apply() {} }
+    globalThis.window.__ModuleLoader__.load({ id: dependency, factory: () => exports })
   }
   // eslint-disable-next-line no-eval
   ;(0, eval)(pluginSource)
@@ -124,15 +150,18 @@ check('import 没有记录失败', system.importError(pluginManifest.name) === u
 const record = system.loadCache.get(pluginManifest.name)
 const edges = [...(record?.edges ?? [])].sort()
 check(
-  'factory 的 require 全部落在平台 seed 上',
+  'factory 的 require 都有来源（平台 seed 或客户端包行）',
   JSON.stringify(edges) === JSON.stringify(['@deepseek-ai/dsh-client-ui-primitives', 'react', 'react/jsx-runtime']),
   JSON.stringify(edges),
 )
+// rc.1 起 factories 是模块系统的私有表，改从声明侧断言：设置页 + primitives 两行都要在 inject 里，
+// 这样宿主会先把它们的 factory 装进来，插件开设置页时 require 才拿得到值。
 check(
-  'inject 里的 boot graph 行先被装载（0.2.1 的 ordering 语义）',
-  (decl?.inject ?? []).every((dependency) => system.factories.has(dependency)),
-  JSON.stringify(loadedUrls),
+  'inject 声明了 primitives 与 settings 两行',
+  ['@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-settings'].every((dependency) => (decl?.inject ?? []).includes(dependency)),
+  JSON.stringify(decl?.inject ?? []),
 )
+check('boot graph 里给 inject 行都请求过 bundle', loadedUrls.length > 0, JSON.stringify(loadedUrls))
 
 // ---------- 负向对照：seed 里没有 primitives 时必须立刻炸 ----------
 {
@@ -159,7 +188,7 @@ check(
         entries: [boot.entries[0]],
         batches: [{ ...boot.batches[0], entries: [pluginManifest.name] }],
       },
-      staticModules: { react: staticModules.react, 'react/jsx-runtime': staticModules['react/jsx-runtime'] },
+      staticModules: staticModulesFor([seed('react', reactModule), seed('react/jsx-runtime', jsxRuntime)]),
       loadBundle: async () => {
         // eslint-disable-next-line no-eval
         ;(0, eval)(pluginSource)

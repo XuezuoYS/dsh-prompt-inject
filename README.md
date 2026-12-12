@@ -50,7 +50,7 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| DSH 版本 | `engines.dsh` 为 `>=0.2.1-rc.2 <0.3.0`，目标为 dsh 最新 rc 版本 |
+| DSH 版本 | `engines.dsh` 为 `>=0.2.1-rc.2 <0.4.0`，0.2.x 与 0.3.x 都可运行；已在 0.2.2-rc.5 与 0.3.0-rc.1 上验证 |
 | DSH 官方包 | 以 `peerDependencies` 声明，由宿主提供，不随本包安装 |
 | Node.js | 无额外要求，运行时由 DSH 提供 |
 | 界面 | DSH Web 前端（桌面版内嵌同一前端） |
@@ -60,6 +60,16 @@ DSH 在安装与启动两个阶段校验插件声明的版本要求：
 - **安装阶段**：不满足 `engines.dsh` 的版本会被拒绝安装。确需在范围外的 DSH 上使用时，可按 DSH 文档为该精确版本添加豁免。
 - **启动阶段**：已安装但不满足要求的组合包会被跳过，原因记录在启动诊断的 `skippedBundles` 中，其他组合包继续启动。
 - DSH 仍处于 developer preview 阶段，破坏性变更较为常见。升级 DSH 后若插件不再出现，应首先核对本包的 `engines.dsh` 范围。
+
+### 0.3.0 相关差异
+
+| 变更 | 本包怎么处理 |
+| --- | --- |
+| 模型选择投影的「待生效」字段由 `pending` 改名为 `next` | 两个名字都认，换模型后的第一次请求照样命中新模型（见 `lib/modelRoute.js`） |
+| 投影注册表只公开 `getProjections()`，两参 `stateOf()` 下线 | 先读 0.3.0 的快照 `values`，拿不到再退回 0.2.x 的 `stateOf`，两个版本共用一套回退链 |
+| `SessionStore` 从 `dsh-session` 拆到 `dsh-session-store` | 插件只注入 `sessions` 服务、不直接 import 这两个包，无需改动 |
+| 客户端 `primitives` 改为 `immediately` 动态插件包 | 官方保证根路径 `require` 与 `/client` 同一份导出，import 不改；`dsh.client.inject` 中显式列出它 |
+| Node.js 最低 24.22.3 / 26.13.1 | 只影响本地开发、测试与 CI；插件运行时的 Node 由 DSH 自带 |
 
 ## 安装
 
@@ -389,7 +399,7 @@ System 头部与尾部的改写另有一层更精确的来源：组装结果 `va
 - 配置存在数量与长度上限，超限时保存失败，见[配置文件](#配置文件)。
 - 设置页界面文案目前仅提供中文；插件列表中的标题与描述提供中英文（见 `locale/zh.json` 与 `locale/en.json`）；位置键名与模型键保持英文原样。
 - 旧版本在会话历史中留下的空注入占位节点无法删除（DSH 的会话 surface 未提供删除节点的 API），新版本不再产生这类节点。
-- `engines.dsh` 限定为 `>=0.2.1-rc.2 <0.3.0`；升级 DSH 大版本前应确认本包已支持该版本。
+- `engines.dsh` 限定为 `>=0.2.1-rc.2 <0.4.0`；升级到 0.4 或更新的 DSH 前，应先确认本包已支持该版本。
 
 ## 开发
 
@@ -418,7 +428,7 @@ System 头部与尾部的改写另有一层更精确的来源：组装结果 `va
 
 - 注入位置表有两份：`lib/injectPoints.js` 为权威来源；浏览器端不能 import，因此 `lib/client.js` 内联了一份相同的定义。修改时需同步两处；`tests/client-shape.mjs` 会校验键集合、键顺序与 `notice` 文案，标签等文案需人工核对。
 - 插件 import 的 `@deepseek-ai/*` 包必须声明为 `peerDependencies`（`dsh.client.inject` 中引用的客户端模块不在此列）。若声明为普通依赖，插件会加载到第二份模块实例，导致 `instanceof` 判断与模块私有 WeakSet 失效。
-- 浏览器端通过 `require('@deepseek-ai/dsh-client-ui-primitives')` 使用官方 UI 组件。自 0.2.1 起该包不再作为独立包落盘，而是 Web 前端模块表中的 baseline 模块，`require` 仍可解析，因此 `dsh.client.inject` 中不列出它，`peerDependencies` 中的声明仅用于标注版本。`dsh.client.external` 与 `immediately` 未使用。
+- 浏览器端通过 `require('@deepseek-ai/dsh-client-ui-primitives')` 使用官方 UI 组件。0.3.0 起该包是 `immediately` 动态插件包（不再是前端 baseline 模块），官方仍保证根路径 `require` 与 `/client` 读到同一份导出，因此 import 写法不变；但 `dsh.client.inject` 现在显式列出它，保证插件工厂执行前它的模块已经登记。0.2.x 上这一行会被宿主忽略，不影响加载。`dsh.client.external` 与 `immediately` 未使用。
 - HTTP 端点注册在官方 `/api` 路由下，鉴权由官方连接层处理，插件不自行实现；仅支持 `GET`、`HEAD`、`POST` 三种方法。
 - host 侧代码修改后需要重启宿主才能生效；仅修改浏览器端时刷新页面即可。
 - 界面样式只使用 `--dsw-*` 设计变量，并在 `prefers-reduced-motion` 下关闭动效。
